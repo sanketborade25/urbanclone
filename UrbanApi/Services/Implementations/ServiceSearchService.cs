@@ -82,9 +82,9 @@ namespace UrbanApi.Services.Implementations
 
             var serviceIds = baseList.Select(s => s.Id).ToList();
             // Pre-fetch category names / city names / professional counts if requested
-            Dictionary<int, string?> categoryMap = null;
-            Dictionary<int, string?> cityMap = null;
-            Dictionary<int, int> professionalCountMap = null;
+            Dictionary<int, string?>? categoryMap = null;
+            Dictionary<int, string?>? cityMap = null;
+            Dictionary<int, int>? professionalCountMap = null;
 
             if (includeCategoryName)
             {
@@ -122,7 +122,7 @@ namespace UrbanApi.Services.Implementations
             }
 
             // Include options if requested
-            List<ServiceOption> optionsList = null;
+            List<ServiceOption>? optionsList = null;
             if (includeOptions)
             {
                 optionsList = await _db.ServiceOptions

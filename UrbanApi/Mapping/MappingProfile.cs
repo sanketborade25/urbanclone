@@ -158,6 +158,18 @@ namespace UrbanApi.Mapping
             // SUMMARY DTO is built manually → no AutoMapper needed
             //
 
+            // NOTIFICATION → NotificationDto
+            CreateMap<Notification, NotificationDto>()
+                .ForMember(d => d.Id, opt => opt.MapFrom(s => s.Id))
+                .ForMember(d => d.UserId, opt => opt.MapFrom(s => s.UserId))
+                .ForMember(d => d.ProfessionalId, opt => opt.MapFrom(s => s.ProfessionalId))
+                .ForMember(d => d.Title, opt => opt.MapFrom(s => s.Title))
+                .ForMember(d => d.Message, opt => opt.MapFrom(s => s.Message))
+                .ForMember(d => d.IsRead, opt => opt.MapFrom(s => s.IsRead))
+                .ForMember(d => d.CreatedAt, opt => opt.MapFrom(s => s.CreatedAt));
+
+            // Payment mappings
+            CreateMap<Payment, PaymentDto>();
 
         }
     }

@@ -7,6 +7,7 @@ using System.Text;
 using UrbanApi.Data;
 using UrbanApi.Services.Implementations;
 using UrbanApi.Services.Interfaces;
+using static UrbanApi.Services.Implementations.NotificationSenders;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -61,7 +62,25 @@ builder.Services.AddScoped<IServiceAdminService, ServiceAdminService>();
 builder.Services.AddScoped<IServiceService, ServiceService>();
 builder.Services.AddScoped<IProfessionalOnboardingService, ProfessionalOnboardingService>();
 builder.Services.AddScoped<IProfessionalService, ProfessionalService>();
+builder.Services.AddScoped<ICouponService, CouponService>();
+builder.Services.AddScoped<IPaymentService, PaymentService>();
 
+
+// queue & background worker (queue is a singleton; worker is hosted)
+builder.Services.AddSingleton<NotificationQueue>(sp => new NotificationQueue(capacity: 2000)); // keep concrete type for hosted service
+builder.Services.AddSingleton<INotificationQueue>(sp => sp.GetRequiredService<NotificationQueue>());
+
+// Register BackgroundService (hosted)
+builder.Services.AddHostedService<NotificationBackgroundService>();
+
+// Register all senders you want enabled — order matters (Email, Webhook, Push)
+builder.Services.AddScoped<INotificationSender, EmailNotificationSender>();
+builder.Services.AddScoped<INotificationSender, WebhookNotificationSender>();
+builder.Services.AddScoped<INotificationSender, PushNotificationSender>();
+
+
+builder.Services.AddScoped<INotificationService, NotificationService>();
+// If NotificationService depends on NotificationQueue, it will resolve INotificationQueue above.
 
 
 // ------------ DB CONTEXT ------------

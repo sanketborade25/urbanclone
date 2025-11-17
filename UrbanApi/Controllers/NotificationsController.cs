@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using UrbanApi.Data;
 using UrbanApi.Dto;
 using UrbanApi.Models;
+using UrbanApi.Services.Interfaces;
 
 namespace UrbanApi.Controllers
 {
@@ -13,29 +14,64 @@ namespace UrbanApi.Controllers
     //[Authorize]
     public class NotificationsController : ControllerBase
     {
-        private readonly AppDbContext _db;
-        private readonly IMapper _mapper;
+        private readonly INotificationService _notifications;
+        private readonly ILogger<NotificationsController> _logger;
 
-        public NotificationsController(AppDbContext db, IMapper mapper)
+        public NotificationsController(INotificationService notifications, ILogger<NotificationsController> logger)
         {
-            _db = db;
-            _mapper = mapper;
+            _notifications = notifications;
+            _logger = logger;
         }
 
-        [HttpGet("user/{userId:guid}")]
-        public async Task<IActionResult> GetByUser(Guid userId, CancellationToken ct)
-        {
-            var list = await _db.Notifications.Where(n => n.UserId == userId && !n.IsDeleted).AsNoTracking().ToListAsync(ct);
-            return Ok(_mapper.Map<List<NotificationDto>>(list));
-        }
-
+        /// <summary>
+        /// Create and send a notification (saves to DB and triggers senders).
+        /// </summary>
         [HttpPost]
-        public async Task<IActionResult> Create([FromBody] NotificationCreateDto input, CancellationToken ct)
+        [ProducesResponseType(typeof(NotificationDto), 201)]
+        public async Task<IActionResult> Create([FromBody] NotificationCreateDto dto, CancellationToken cancellationToken)
         {
-            var entity = _mapper.Map<Notification>(input);
-            _db.Notifications.Add(entity);
-            await _db.SaveChangesAsync(ct);
-            return CreatedAtAction(nameof(GetByUser), new { userId = entity.UserId }, _mapper.Map<NotificationDto>(entity));
+            try
+            {
+                var created = await _notifications.CreateAndSendAsync(dto, cancellationToken);
+                return CreatedAtAction(nameof(GetForUser), new { userId = created.UserId }, created);
+            }
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Create notification invalid");
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Create notification cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Create notification failed");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// List notifications for a user (paged).
+        /// </summary>
+        [HttpGet("user/{userId:guid}")]
+        [ProducesResponseType(typeof(List<NotificationDto>), 200)]
+        public async Task<IActionResult> GetForUser([FromRoute] Guid userId, [FromQuery] int page = 1, [FromQuery] int pageSize = 50, CancellationToken cancellationToken = default)
+        {
+            var list = await _notifications.ListForUserAsync(userId, page, pageSize, cancellationToken);
+            return Ok(list);
+        }
+
+        /// <summary>
+        /// Mark notification as read.
+        /// </summary>
+        [HttpPost("{id:int}/read")]
+        public async Task<IActionResult> MarkRead([FromRoute] int id, CancellationToken cancellationToken)
+        {
+            var ok = await _notifications.MarkAsReadAsync(id, cancellationToken);
+            if (!ok) return NotFound();
+            return Ok(new { success = true });
         }
     }
 }
