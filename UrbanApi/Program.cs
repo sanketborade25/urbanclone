@@ -2,9 +2,12 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
 using Microsoft.OpenApi; // use the root OpenApi namespace (works in your env)
+using System.Text;
 using UrbanApi.Data;
+using UrbanApi.Services.Implementations;
+using UrbanApi.Services.Interfaces;
+using static UrbanApi.Services.Implementations.NotificationSenders;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -49,6 +52,36 @@ var builder = WebApplication.CreateBuilder(args);
 //        .RequireAuthenticatedUser()
 //        .Build();
 //});
+
+// Register your service with DI
+builder.Services.AddScoped<IBookingService, BookingService>();
+builder.Services.AddScoped<IAvailabilityService, AvailabilityService>();
+builder.Services.AddScoped<IReviewService, ReviewService>();
+builder.Services.AddScoped<IProfessionalService, ProfessionalService>();
+builder.Services.AddScoped<IServiceAdminService, ServiceAdminService>();
+builder.Services.AddScoped<IServiceService, ServiceService>();
+builder.Services.AddScoped<IProfessionalOnboardingService, ProfessionalOnboardingService>();
+builder.Services.AddScoped<IProfessionalService, ProfessionalService>();
+builder.Services.AddScoped<ICouponService, CouponService>();
+builder.Services.AddScoped<IPaymentService, PaymentService>();
+
+
+// queue & background worker (queue is a singleton; worker is hosted)
+builder.Services.AddSingleton<NotificationQueue>(sp => new NotificationQueue(capacity: 2000)); // keep concrete type for hosted service
+builder.Services.AddSingleton<INotificationQueue>(sp => sp.GetRequiredService<NotificationQueue>());
+
+// Register BackgroundService (hosted)
+builder.Services.AddHostedService<NotificationBackgroundService>();
+
+// Register all senders you want enabled — order matters (Email, Webhook, Push)
+builder.Services.AddScoped<INotificationSender, EmailNotificationSender>();
+builder.Services.AddScoped<INotificationSender, WebhookNotificationSender>();
+builder.Services.AddScoped<INotificationSender, PushNotificationSender>();
+
+
+builder.Services.AddScoped<INotificationService, NotificationService>();
+// If NotificationService depends on NotificationQueue, it will resolve INotificationQueue above.
+
 
 // ------------ DB CONTEXT ------------
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -103,20 +136,20 @@ builder.Services.AddCors(options =>
 // ------------ BUILD APP ------------
 var app = builder.Build();
 
-// ------------ MIDDLEWARE ORDER (CRITICAL) ------------
 if (app.Environment.IsDevelopment())
 {
     app.UseDeveloperExceptionPage();
-}
-
-if (app.Environment.IsDevelopment())
-{
     app.UseSwagger();
     app.UseSwaggerUI(c =>
     {
         c.SwaggerEndpoint("/swagger/v1/swagger.json", "UrbanClone API v1");
         c.RoutePrefix = "swagger";
     });
+}
+else
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
 }
 
 app.UseRouting();

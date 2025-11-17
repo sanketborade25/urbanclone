@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using UrbanApi.Data;
 using UrbanApi.Dto;
 using UrbanApi.Models;
+using UrbanApi.Services.Interfaces;
 
 namespace UrbanApi.Controllers
 {
@@ -13,116 +14,176 @@ namespace UrbanApi.Controllers
     //[Authorize]
     public class BookingsController : ControllerBase
     {
-        private readonly AppDbContext _db;
-        private readonly IMapper _mapper;
+        private readonly IBookingService _bookingService;
+        private readonly ILogger<BookingsController> _logger;
 
-        public BookingsController(AppDbContext db, IMapper mapper)
+        public BookingsController(IBookingService bookingService, ILogger<BookingsController> logger)
         {
-            _db = db;
-            _mapper = mapper;
+            _bookingService = bookingService;
+            _logger = logger;
         }
 
-        // GET: api/Bookings
-        [HttpGet]
-        public async Task<IActionResult> GetAll(CancellationToken ct)
-        {
-            var list = await _db.Bookings
-                .Include(b => b.Items)
-                .Include(b => b.User)
-                .Include(b => b.Professional)
-                .Include(b => b.Address)
-                .Where(b => !b.IsDeleted)
-                .AsNoTracking()
-                .ToListAsync(ct);
-
-            return Ok(_mapper.Map<List<BookingDto>>(list));
-        }
-
-        // GET: api/Bookings/{id}
-        [HttpGet("{id:guid}")]
-        public async Task<IActionResult> Get(Guid id, CancellationToken ct)
-        {
-            var booking = await _db.Bookings
-                .Include(b => b.Items)
-                .Include(b => b.User)
-                .Include(b => b.Professional)
-                .Include(b => b.Address)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(b => b.Id == id && !b.IsDeleted, ct);
-
-            if (booking == null) return NotFound();
-            return Ok(_mapper.Map<BookingDto>(booking));
-        }
-
-        // POST: api/Bookings
+        /// <summary>
+        /// Create a new booking (will attempt auto-assign a professional).
+        /// </summary>
         [HttpPost]
-        public async Task<IActionResult> Create([FromBody] BookingCreateDto input, CancellationToken ct)
+        [ProducesResponseType(typeof(BookingDto), 201)]
+        [ProducesResponseType(400)]
+        public async Task<IActionResult> Create([FromBody] BookingCreateDto dto, CancellationToken cancellationToken)
         {
-            // basic validation
-            if (input.Items == null || !input.Items.Any()) return BadRequest("Booking must have at least one item.");
+            if (!ModelState.IsValid) return BadRequest(ModelState);
 
-            var booking = new Booking
+            try
             {
-                UserId = input.UserId,
-                ProfessionalId = input.ProfessionalId,
-                BookingReference = $"BK-{Guid.NewGuid().ToString().Split('-')[0].ToUpper()}",
-                Status = "Pending",
-                ScheduledAt = input.ScheduledAt,
-                AddressId = input.AddressId,
-                TotalAmount = input.Items.Sum(i => i.Price),
-                PaymentStatus = "Pending",
-                CreatedAt = DateTime.UtcNow
-            };
-
-            foreach (var it in input.Items)
-            {
-                var bi = _mapper.Map<BookingItem>(it);
-                booking.Items.Add(bi);
+                var booking = await _bookingService.CreateBookingAsync(dto, cancellationToken);
+                return CreatedAtAction(nameof(Get), new { id = booking.Id }, booking);
             }
-
-            _db.Bookings.Add(booking);
-            await _db.SaveChangesAsync(ct);
-
-            var dto = _mapper.Map<BookingDto>(booking);
-            return CreatedAtAction(nameof(Get), new { id = booking.Id }, dto);
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Invalid booking create request");
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Create booking request was cancelled by client");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error while creating booking");
+                return BadRequest(new { error = "Failed to create booking", details = ex.Message });
+            }
         }
 
-        // PUT: api/Bookings/{id}  (update status / assign pro etc.)
-        [HttpPut("{id:guid}")]
-        public async Task<IActionResult> Update(Guid id, [FromBody] BookingCreateDto input, CancellationToken ct)
+        /// <summary>
+        /// Get booking by id
+        /// </summary>
+        [HttpGet("{id:guid}")]
+        [ProducesResponseType(typeof(BookingDto), 200)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> Get([FromRoute] Guid id, CancellationToken cancellationToken)
         {
-            var booking = await _db.Bookings.Include(b => b.Items).FirstOrDefaultAsync(b => b.Id == id && !b.IsDeleted, ct);
+            var booking = await _bookingService.GetBookingAsync(id, cancellationToken);
             if (booking == null) return NotFound();
-
-            // For simplicity we allow updating scheduled time, address, professional assignment and items replacement
-            booking.ScheduledAt = input.ScheduledAt;
-            booking.AddressId = input.AddressId;
-            booking.ProfessionalId = input.ProfessionalId;
-            booking.TotalAmount = input.Items.Sum(i => i.Price);
-            booking.UpdatedAt = DateTime.UtcNow;
-
-            // replace items (simple approach)
-            _db.BookingItems.RemoveRange(booking.Items);
-            booking.Items.Clear();
-            foreach (var it in input.Items)
-            {
-                booking.Items.Add(_mapper.Map<BookingItem>(it));
-            }
-
-            await _db.SaveChangesAsync(ct);
-            return NoContent();
+            return Ok(booking);
         }
 
-        // DELETE: api/Bookings/{id}
-        [HttpDelete("{id:guid}")]
-        public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+        /// <summary>
+        /// List bookings (paged)
+        /// </summary>
+        [HttpGet]
+        [ProducesResponseType(typeof(List<BookingDto>), 200)]
+        public async Task<IActionResult> List([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
         {
-            var booking = await _db.Bookings.FirstOrDefaultAsync(b => b.Id == id && !b.IsDeleted, ct);
-            if (booking == null) return NotFound();
-            booking.IsDeleted = true;
-            booking.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(ct);
-            return NoContent();
+            var bookings = await _bookingService.ListBookingsAsync(page, pageSize, cancellationToken);
+            return Ok(bookings);
+        }
+
+        /// <summary>
+        /// Assign a professional to a booking (professional accepts in UI or via endpoint).
+        /// </summary>
+        [HttpPost("{id:guid}/assign")]
+        [ProducesResponseType(200)]
+        [ProducesResponseType(400)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> AssignProfessional([FromRoute] Guid id, [FromBody] AssignProfessionalDto dto, CancellationToken cancellationToken)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            try
+            {
+                var ok = await _bookingService.AssignProfessionalAsync(id, dto, cancellationToken);
+                if (!ok) return BadRequest(new { error = "Unable to assign professional (not found / unavailable / conflict)" });
+                return Ok(new { success = true });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("AssignProfessional request was cancelled by client");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "AssignProfessional failed");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Update booking status (e.g., Accepted, InProgress, Completed, Cancelled).
+        /// </summary>
+        [HttpPost("{id:guid}/status")]
+        [ProducesResponseType(200)]
+        [ProducesResponseType(400)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> UpdateStatus([FromRoute] Guid id, [FromBody] UpdateStatusDto dto, CancellationToken cancellationToken)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            try
+            {
+                var ok = await _bookingService.UpdateStatusAsync(id, dto, cancellationToken);
+                if (!ok) return NotFound();
+                return Ok(new { success = true });
+            }
+            catch (InvalidOperationException iox)
+            {
+                _logger.LogWarning(iox, "Invalid status transition");
+                return BadRequest(new { error = iox.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("UpdateStatus request was cancelled by client");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "UpdateStatus failed");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Find matching professionals for a booking (useful for admin / UI suggestions).
+        /// </summary>
+        [HttpGet("{id:guid}/professionals")]
+        [ProducesResponseType(typeof(List<ProfessionalDto>), 200)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> FindProfessionals([FromRoute] Guid id, [FromQuery] int max = 10, CancellationToken cancellationToken = default)
+        {
+            var list = await _bookingService.FindMatchingProfessionalsAsync(id, max, cancellationToken);
+            return Ok(list);
+        }
+
+        /// <summary>
+        /// Create a payment stub for a booking (mark booking Paid if status "Paid").
+        /// </summary>
+        [HttpPost("payments")]
+        [ProducesResponseType(typeof(PaymentDto), 201)]
+        [ProducesResponseType(400)]
+        public async Task<IActionResult> CreatePayment([FromBody] PaymentCreateDto dto, CancellationToken cancellationToken)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            try
+            {
+                var payment = await _bookingService.CreatePaymentStubAsync(dto, cancellationToken);
+                return CreatedAtAction(nameof(Get), new { id = dto.BookingId }, payment);
+            }
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Invalid payment create request");
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("CreatePayment request was cancelled by client");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Payment creation failed");
+                return BadRequest(new { error = ex.Message });
+            }
         }
     }
 }

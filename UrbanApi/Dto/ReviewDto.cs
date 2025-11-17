@@ -17,7 +17,12 @@ namespace UrbanApi.Dto
         public Guid BookingId { get; set; }
         public Guid ProfessionalId { get; set; }
         public Guid UserId { get; set; }
-        public int Rating { get; set; }
+        public int Rating { get; set; } // 1..5
+        public string? Comment { get; set; }
+    }
+    public class ReviewUpdateDto
+    {
+        public int Rating { get; set; } // 1..5
         public string? Comment { get; set; }
     }
 }
