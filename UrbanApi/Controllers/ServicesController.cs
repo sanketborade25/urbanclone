@@ -5,80 +5,231 @@ using Microsoft.EntityFrameworkCore;
 using UrbanApi.Data;
 using UrbanApi.Dto;
 using UrbanApi.Models;
+using UrbanApi.Services.Interfaces;
 
 namespace UrbanApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    //[Authorize]
     public class ServicesController : ControllerBase
     {
-        private readonly AppDbContext _db;
-        private readonly IMapper _mapper;
+        private readonly IServiceService _publicService;
+        private readonly IServiceAdminService _adminService;
+        private readonly ILogger<ServicesController> _logger;
 
-        public ServicesController(AppDbContext db, IMapper mapper)
+        public ServicesController(
+            IServiceService publicService,
+            IServiceAdminService adminService,
+            ILogger<ServicesController> logger)
         {
-            _db = db;
-            _mapper = mapper;
+            _publicService = publicService ?? throw new ArgumentNullException(nameof(publicService));
+            _adminService = adminService ?? throw new ArgumentNullException(nameof(adminService));
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
+        // -------------------------
+        // Public / Frontend Endpoints
+        // -------------------------
+
+        /// <summary>
+        /// Search & list services (public/front-end).
+        /// Query params:
+        ///  - cityId (int)
+        ///  - categoryId (int)
+        ///  - q (string search text)
+        ///  - isActive (bool)
+        ///  - page (int), pageSize (int)
+        /// </summary>
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] int? cityId, [FromQuery] int? categoryId, CancellationToken ct)
+        [ProducesResponseType(typeof(PagedResult<ServiceListItemDto>), 200)]
+        public async Task<IActionResult> Search([FromQuery] int? cityId, [FromQuery] int? categoryId, [FromQuery] string? q, [FromQuery] bool? isActive = true, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
         {
-            var q = _db.Services
-                .Where(s => !s.IsDeleted)
-                .AsQueryable();
-
-            if (cityId.HasValue) q = q.Where(s => s.CityId == cityId.Value);
-            if (categoryId.HasValue) q = q.Where(s => s.CategoryId == categoryId.Value);
-
-            var list = await q.Include(s => s.Category).Include(s => s.City).AsNoTracking().ToListAsync(ct);
-            return Ok(_mapper.Map<List<ServiceDto>>(list));
+            try
+            {
+                var result = await _publicService.SearchAsync(cityId, categoryId, q, isActive, page, pageSize, cancellationToken);
+                return Ok(result);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Service search cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Service search failed");
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
+        /// <summary>
+        /// Get service detail (includes options). Public.
+        /// </summary>
         [HttpGet("{id:int}")]
-        public async Task<IActionResult> Get(int id, CancellationToken ct)
+        [ProducesResponseType(typeof(ServiceDetailDto), 200)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> Get([FromRoute] int id, CancellationToken cancellationToken)
         {
-            var service = await _db.Services
-                .Include(s => s.Options)
-                .Include(s => s.Category)
-                .Include(s => s.City)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted, ct);
-
-            if (service == null) return NotFound();
-            return Ok(_mapper.Map<ServiceDto>(service));
+            try
+            {
+                var svc = await _publicService.GetByIdAsync(id, cancellationToken);
+                if (svc == null) return NotFound();
+                return Ok(svc);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Get service detail cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Get service detail failed for id {ServiceId}", id);
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
+        /// <summary>
+        /// List services for a category (public).
+        /// </summary>
+        [HttpGet("~/api/categories/{categoryId:int}/services")]
+        [ProducesResponseType(typeof(PagedResult<ServiceListItemDto>), 200)]
+        public async Task<IActionResult> GetByCategory([FromRoute] int categoryId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var result = await _publicService.GetByCategoryAsync(categoryId, page, pageSize, cancellationToken);
+                return Ok(result);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("GetByCategory cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Get services by category failed for category {CategoryId}", categoryId);
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        // -------------------------
+        // Admin / CRUD Endpoints
+        // -------------------------
+        // Add [Authorize(Roles="Admin")] to these endpoints when you re-enable JWT
+
+        /// <summary>
+        /// Admin: get all services (no paging by default).
+        /// </summary>
+        [HttpGet("admin")]
+        [ProducesResponseType(typeof(List<ServiceListItemDto>), 200)]
+        public async Task<IActionResult> GetAllAdmin(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var list = await _adminService.GetAllAsync(cancellationToken);
+                return Ok(list);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Admin GetAll services cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Admin: failed to get services");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Admin: create a new service.
+        /// </summary>
         [HttpPost]
-        public async Task<IActionResult> Create([FromBody] ServiceCreateDto input, CancellationToken ct)
+        [ProducesResponseType(typeof(ServiceDetailDto), 201)]
+        [ProducesResponseType(400)]
+        public async Task<IActionResult> Create([FromBody] ServiceCreateDto dto, CancellationToken cancellationToken = default)
         {
-            var entity = _mapper.Map<Service>(input);
-            _db.Services.Add(entity);
-            await _db.SaveChangesAsync(ct);
-            return CreatedAtAction(nameof(Get), new { id = entity.Id }, _mapper.Map<ServiceDto>(entity));
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            try
+            {
+                var created = await _adminService.CreateAsync(dto, cancellationToken);
+                return CreatedAtAction(nameof(Get), new { id = created.Id }, created);
+            }
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Admin: invalid service create");
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Admin create service cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Admin: failed to create service");
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
+        /// <summary>
+        /// Admin: update existing service.
+        /// </summary>
         [HttpPut("{id:int}")]
-        public async Task<IActionResult> Update(int id, [FromBody] ServiceCreateDto input, CancellationToken ct)
+        [ProducesResponseType(200)]
+        [ProducesResponseType(400)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> Update([FromRoute] int id, [FromBody] ServiceUpdateDto dto, CancellationToken cancellationToken = default)
         {
-            var entity = await _db.Services.FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted, ct);
-            if (entity == null) return NotFound();
-            _mapper.Map(input, entity);
-            entity.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(ct);
-            return NoContent();
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            try
+            {
+                var ok = await _adminService.UpdateAsync(id, dto, cancellationToken);
+                if (!ok) return NotFound();
+                return Ok(new { success = true });
+            }
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Admin: invalid service update for id {ServiceId}", id);
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Admin update service cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Admin: failed to update service id {ServiceId}", id);
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
+        /// <summary>
+        /// Admin: delete (soft-delete) a service.
+        /// </summary>
         [HttpDelete("{id:int}")]
-        public async Task<IActionResult> Delete(int id, CancellationToken ct)
+        [ProducesResponseType(200)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> Delete([FromRoute] int id, CancellationToken cancellationToken = default)
         {
-            var entity = await _db.Services.FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted, ct);
-            if (entity == null) return NotFound();
-            entity.IsDeleted = true;
-            entity.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(ct);
-            return NoContent();
+            try
+            {
+                var ok = await _adminService.DeleteAsync(id, cancellationToken);
+                if (!ok) return NotFound();
+                return Ok(new { success = true });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Admin delete service cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Admin: failed to delete service id {ServiceId}", id);
+                return BadRequest(new { error = ex.Message });
+            }
         }
     }
 }

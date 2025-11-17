@@ -66,6 +66,18 @@ namespace UrbanApi.Mapping
             // Notification
             CreateMap<Notification, NotificationDto>().ReverseMap();
             CreateMap<NotificationCreateDto, Notification>();
+
+            // Availability
+            CreateMap<Availability, AvailabilityDto>();
+            CreateMap<AvailabilityCreateDto, Availability>();
+            CreateMap<AvailabilityUpdateDto, Availability>();
+
+            //Service detailed mappings
+            CreateMap<Service, ServiceListItemDto>();
+            CreateMap<Service, ServiceDetailDto>()
+                .ForMember(dest => dest.CategoryName, opt => opt.MapFrom(s => s.Category != null ? s.Category.Name : null))
+                .ForMember(dest => dest.CityName, opt => opt.MapFrom(s => s.City != null ? s.City.Name : null))
+                .ForMember(dest => dest.Options, opt => opt.MapFrom(s => s.Options)); // requires ServiceOption -> ServiceOptionDto mapping
         }
     }
 }

@@ -2,9 +2,11 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
 using Microsoft.OpenApi; // use the root OpenApi namespace (works in your env)
+using System.Text;
 using UrbanApi.Data;
+using UrbanApi.Services.Implementations;
+using UrbanApi.Services.Interfaces;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -49,6 +51,15 @@ var builder = WebApplication.CreateBuilder(args);
 //        .RequireAuthenticatedUser()
 //        .Build();
 //});
+
+// Register your service with DI
+builder.Services.AddScoped<IBookingService, BookingService>();
+builder.Services.AddScoped<IAvailabilityService, AvailabilityService>();
+builder.Services.AddScoped<IReviewService, ReviewService>();
+builder.Services.AddScoped<IProfessionalService, ProfessionalService>();
+builder.Services.AddScoped<IServiceAdminService, ServiceAdminService>();
+builder.Services.AddScoped<IServiceService, ServiceService>();
+
 
 // ------------ DB CONTEXT ------------
 builder.Services.AddDbContext<AppDbContext>(options =>

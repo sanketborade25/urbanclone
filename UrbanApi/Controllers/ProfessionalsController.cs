@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using UrbanApi.Data;
 using UrbanApi.Dto;
 using UrbanApi.Models;
+using UrbanApi.Services.Interfaces;
 
 namespace UrbanApi.Controllers
 {
@@ -15,11 +16,13 @@ namespace UrbanApi.Controllers
     {
         private readonly AppDbContext _db;
         private readonly IMapper _mapper;
+        private readonly IProfessionalService _professionalService;
 
-        public ProfessionalsController(AppDbContext db, IMapper mapper)
+        public ProfessionalsController(AppDbContext db, IMapper mapper, IProfessionalService professionalService)
         {
             _db = db;
             _mapper = mapper;
+            _professionalService = professionalService;
         }
 
         [HttpGet]
@@ -69,5 +72,67 @@ namespace UrbanApi.Controllers
             await _db.SaveChangesAsync(ct);
             return NoContent();
         }
+
+        /// <summary>
+        /// Professional summary: rating, reviewCount, reviewCountByRating, recentReviews.
+        /// Example response included in XML `<example>` block below (used by some Swagger doc generators).
+        /// GET /api/professionals/{id}/summary?recent=5
+        /// </summary>
+        /// <param name="id">Professional Id (GUID)</param>
+        /// <param name="recent">Number of recent reviews to return (default 5)</param>
+        /// <param name="cancellationToken">Cancellation token</param>
+        /// <returns>ProfessionalSummaryDto</returns>
+        /// <example>
+        /// {
+        ///   "professionalId": "3f2e9d40-7f9a-4a3b-9c1d-2d5d9a9b8e1a",
+        ///   "rating": 4.75,
+        ///   "reviewCount": 12,
+        ///   "reviewCountByRating": { "1": 0, "2": 0, "3": 1, "4": 2, "5": 9 },
+        ///   "recentReviews": [
+        ///     {
+        ///       "id": 123,
+        ///       "bookingId": "b4f3a9d4-1a2b-4c3d-9e7f-1234567890ab",
+        ///       "professionalId": "3f2e9d40-7f9a-4a3b-9c1d-2d5d9a9b8e1a",
+        ///       "userId": "a1b2c3d4-5e6f-7a8b-9c0d-abcdef123456",
+        ///       "rating": 5,
+        ///       "comment": "Great service, on time and polite.",
+        ///       "createdAt": "2025-11-10T09:30:00Z",
+        ///       "updatedAt": null
+        ///     },
+        ///     {
+        ///       "id": 122,
+        ///       "bookingId": "f1e2d3c4-5b6a-7c8d-9e0f-abcdef654321",
+        ///       "professionalId": "3f2e9d40-7f9a-4a3b-9c1d-2d5d9a9b8e1a",
+        ///       "userId": "11112222-3333-4444-5555-666677778888",
+        ///       "rating": 4,
+        ///       "comment": "Good work but slightly late.",
+        ///       "createdAt": "2025-11-08T14:12:00Z",
+        ///       "updatedAt": null
+        ///     }
+        ///   ]
+        /// }
+        /// </example>
+        [HttpGet("{id:guid}/summary")]
+        [Produces("application/json")]
+        [ProducesResponseType(typeof(ProfessionalSummaryDto), 200)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> GetSummary([FromRoute] Guid id, [FromQuery] int recent = 5, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var summary = await _professionalService.GetProfessionalSummaryAsync(id, recent, cancellationToken);
+                if (summary == null) return NotFound();
+                return Ok(summary);
+            }
+            catch (OperationCanceledException)
+            {
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
     }
 }

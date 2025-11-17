@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using UrbanApi.Data;
 using UrbanApi.Dto;
 using UrbanApi.Models;
+using UrbanApi.Services.Interfaces;
 
 namespace UrbanApi.Controllers
 {
@@ -13,29 +14,114 @@ namespace UrbanApi.Controllers
     //[Authorize]
     public class ReviewsController : ControllerBase
     {
-        private readonly AppDbContext _db;
-        private readonly IMapper _mapper;
+        private readonly IReviewService _reviewService;
+        private readonly ILogger<ReviewsController> _logger;
 
-        public ReviewsController(AppDbContext db, IMapper mapper)
+        public ReviewsController(IReviewService reviewService, ILogger<ReviewsController> logger)
         {
-            _db = db;
-            _mapper = mapper;
-        }
-
-        [HttpGet("professional/{proId:guid}")]
-        public async Task<IActionResult> GetByProfessional(Guid proId, CancellationToken ct)
-        {
-            var list = await _db.Reviews.Where(r => r.ProfessionalId == proId && !r.IsDeleted).AsNoTracking().ToListAsync(ct);
-            return Ok(_mapper.Map<List<ReviewDto>>(list));
+            _reviewService = reviewService;
+            _logger = logger;
         }
 
         [HttpPost]
-        public async Task<IActionResult> Create([FromBody] ReviewCreateDto input, CancellationToken ct)
+        public async Task<IActionResult> Create([FromBody] ReviewCreateDto dto, CancellationToken cancellationToken)
         {
-            var entity = _mapper.Map<Review>(input);
-            _db.Reviews.Add(entity);
-            await _db.SaveChangesAsync(ct);
-            return CreatedAtAction(nameof(GetByProfessional), new { proId = entity.ProfessionalId }, _mapper.Map<ReviewDto>(entity));
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try
+            {
+                var created = await _reviewService.CreateAsync(dto, cancellationToken);
+                return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
+            }
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Invalid review create");
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (InvalidOperationException iox)
+            {
+                _logger.LogWarning(iox, "Cannot create review");
+                return BadRequest(new { error = iox.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Create review cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Create review failed");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById([FromRoute] int id, CancellationToken cancellationToken)
+        {
+            var r = await _reviewService.GetByIdAsync(id, cancellationToken);
+            if (r == null) return NotFound();
+            return Ok(r);
+        }
+
+        [HttpGet("professional/{professionalId:guid}")]
+        public async Task<IActionResult> GetByProfessional([FromRoute] Guid professionalId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
+        {
+            var list = await _reviewService.GetByProfessionalAsync(professionalId, page, pageSize, cancellationToken);
+            return Ok(list);
+        }
+
+        [HttpGet("user/{userId:guid}")]
+        public async Task<IActionResult> GetByUser([FromRoute] Guid userId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
+        {
+            var list = await _reviewService.GetByUserAsync(userId, page, pageSize, cancellationToken);
+            return Ok(list);
+        }
+
+        [HttpPut("{id:int}")]
+        public async Task<IActionResult> Update([FromRoute] int id, [FromBody] ReviewUpdateDto dto, CancellationToken cancellationToken)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try
+            {
+                var ok = await _reviewService.UpdateAsync(id, dto, cancellationToken);
+                if (!ok) return NotFound();
+                return Ok(new { success = true });
+            }
+            catch (ArgumentException aex)
+            {
+                _logger.LogWarning(aex, "Invalid update");
+                return BadRequest(new { error = aex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Update review cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Update review failed");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        [HttpDelete("{id:int}")]
+        public async Task<IActionResult> Delete([FromRoute] int id, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var ok = await _reviewService.DeleteAsync(id, cancellationToken);
+                if (!ok) return NotFound();
+                return Ok(new { success = true });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Delete review cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Delete review failed");
+                return BadRequest(new { error = ex.Message });
+            }
         }
     }
 }
