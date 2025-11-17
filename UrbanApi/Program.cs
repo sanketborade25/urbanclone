@@ -59,6 +59,9 @@ builder.Services.AddScoped<IReviewService, ReviewService>();
 builder.Services.AddScoped<IProfessionalService, ProfessionalService>();
 builder.Services.AddScoped<IServiceAdminService, ServiceAdminService>();
 builder.Services.AddScoped<IServiceService, ServiceService>();
+builder.Services.AddScoped<IProfessionalOnboardingService, ProfessionalOnboardingService>();
+builder.Services.AddScoped<IProfessionalService, ProfessionalService>();
+
 
 
 // ------------ DB CONTEXT ------------
@@ -114,20 +117,20 @@ builder.Services.AddCors(options =>
 // ------------ BUILD APP ------------
 var app = builder.Build();
 
-// ------------ MIDDLEWARE ORDER (CRITICAL) ------------
 if (app.Environment.IsDevelopment())
 {
     app.UseDeveloperExceptionPage();
-}
-
-if (app.Environment.IsDevelopment())
-{
     app.UseSwagger();
     app.UseSwaggerUI(c =>
     {
         c.SwaggerEndpoint("/swagger/v1/swagger.json", "UrbanClone API v1");
         c.RoutePrefix = "swagger";
     });
+}
+else
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
 }
 
 app.UseRouting();
