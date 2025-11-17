@@ -27,6 +27,12 @@
         public decimal BasePrice { get; set; }
         public int? DurationMinutes { get; set; }
         public bool IsActive { get; set; }
+        // Optional: enriched fields populated when requested
+        public string? CategoryName { get; set; }
+        public string? CityName { get; set; }
+        public int? ProfessionalCount { get; set; } // number of professionals in service.CityId (assumption)
+
+        public List<ServiceOptionDto> Options { get; set; } = [];
     }
 
     // Detailed service with included options and category/city basic info

@@ -13,6 +13,9 @@ namespace UrbanApi.Dto
         public decimal BasePrice { get; set; }
         public int? DurationMinutes { get; set; }
         public bool IsActive { get; set; }
+
+        // Optional inline options (populated only when includeOptions = true)
+        public List<ServiceOptionDto>? Options { get; set; }
     }
     // Service create/update DTOs used by admin CRUD endpoints
     public class ServiceCreateDto

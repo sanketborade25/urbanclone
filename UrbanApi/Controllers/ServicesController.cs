@@ -42,11 +42,24 @@ namespace UrbanApi.Controllers
         /// </summary>
         [HttpGet]
         [ProducesResponseType(typeof(PagedResult<ServiceListItemDto>), 200)]
-        public async Task<IActionResult> Search([FromQuery] int? cityId, [FromQuery] int? categoryId, [FromQuery] string? q, [FromQuery] bool? isActive = true, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
+        public async Task<IActionResult> Search(
+            [FromQuery] int? cityId,
+            [FromQuery] int? categoryId,
+            [FromQuery] string? q,
+            [FromQuery] bool? isActive = true,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 20,
+            [FromQuery] bool includeOptions = false, 
+            bool includeCategoryName = false,
+            bool includeCityName = false,
+            bool includeProfessionalCount = false,
+            CancellationToken cancellationToken = default)
         {
             try
             {
-                var result = await _publicService.SearchAsync(cityId, categoryId, q, isActive, page, pageSize, cancellationToken);
+                var result = await _publicService.SearchAsync(
+                cityId, categoryId, q, isActive, page, pageSize, includeOptions, includeCategoryName, includeCityName, includeProfessionalCount, cancellationToken);
+
                 return Ok(result);
             }
             catch (OperationCanceledException)
@@ -92,11 +105,14 @@ namespace UrbanApi.Controllers
         /// </summary>
         [HttpGet("~/api/categories/{categoryId:int}/services")]
         [ProducesResponseType(typeof(PagedResult<ServiceListItemDto>), 200)]
-        public async Task<IActionResult> GetByCategory([FromRoute] int categoryId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
+        public async Task<IActionResult> GetByCategory([FromRoute] int categoryId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, bool includeOptions = false, bool includeCategoryName = false,
+            bool includeCityName = false,
+            bool includeProfessionalCount = false, CancellationToken cancellationToken = default)
         {
             try
             {
-                var result = await _publicService.GetByCategoryAsync(categoryId, page, pageSize, cancellationToken);
+                var result = await _publicService.GetByCategoryAsync(categoryId, page, pageSize, includeOptions,
+                    cancellationToken);
                 return Ok(result);
             }
             catch (OperationCanceledException)
@@ -231,5 +247,31 @@ namespace UrbanApi.Controllers
                 return BadRequest(new { error = ex.Message });
             }
         }
+
+        /// <summary>
+        /// Top services by booking count (public).
+        /// GET /api/services/top?limit=10
+        /// </summary>
+        [HttpGet("top")]
+        [ProducesResponseType(typeof(List<ServiceListItemDto>), 200)]
+        public async Task<IActionResult> Top([FromQuery] int limit = 10, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var list = await _publicService.TopServicesAsync(limit, cancellationToken);
+                return Ok(list);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Top services request cancelled");
+                return BadRequest(new { error = "Request cancelled" });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Top services failed");
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
     }
 }
